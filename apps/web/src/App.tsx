@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import SuccessPlans from "./SuccessPlans.js";
+import HealthInsights from "./HealthInsights.js";
 
 type Account = { _id: string; name: string; domain?: string; industry?: string; lifecycle: string; healthScore: number; healthBand: string; contractValue: number; currency: string; renewalDate?: string };
 type Dashboard = { metrics: { totalAccounts: number; healthyAccounts: number; watchAccounts: number; atRiskAccounts: number; renewalsNext30Days: number; openOnboardingItems: number }; renewals: Account[]; recentAccounts: Account[] };
@@ -90,5 +91,6 @@ export default function App() {
   <div className="lower-grid"><section className="panel" id="renewals"><small>COMING UP</small><h2>Renewal radar</h2>{dashboard?.renewals.length ? dashboard.renewals.map(a=><div className="list-row" key={a._id}><b>{a.name}</b><span>{a.renewalDate ? new Date(a.renewalDate).toLocaleDateString() : ""}</span></div>) : <p className="muted">No renewals due in the next 30 days.</p>}<p className="muted">Open onboarding items: {dashboard?.metrics.openOnboardingItems ?? "—"}</p></section>
   <section className="panel" id="feedback"><small>VOICE OF CUSTOMER</small><h2>Record a feedback signal</h2><form onSubmit={recordFeedback} className="feedback-form"><label>Account<select required value={feedback.accountId} onChange={e => setFeedback({ ...feedback, accountId: e.target.value })}><option value="">Choose account</option>{accounts.map(a=><option key={a._id} value={a._id}>{a.name}</option>)}</select></label><label>Sentiment<select value={feedback.sentiment} onChange={e => setFeedback({ ...feedback, sentiment: e.target.value })}><option value="positive">Positive</option><option value="neutral">Neutral</option><option value="negative">Negative</option></select></label><label>What did the customer say?<textarea required minLength={3} maxLength={1200} value={feedback.summary} onChange={e => setFeedback({ ...feedback, summary: e.target.value })}/></label><button disabled={busy || !accounts.length}>Save signal</button></form></section></div>
   <SuccessPlans token={token} accounts={accounts} />
+  <HealthInsights token={token} accounts={accounts} />
   <footer className="footer">ClientPulse · Customer relationships, made actionable · Milestone 3</footer></section></main>;
 }
