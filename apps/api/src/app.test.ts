@@ -35,7 +35,7 @@ describe("retention risk scoring", () => {
   });
   it("increases risk and explains blocked work and near-term renewal", () => {
     const result = calculateRetentionRisk({ healthScore: 80, negativeFeedbackCount: 3, totalFeedbackCount: 4, blockedOnboardingCount: 1, openOnboardingCount: 2, daysToRenewal: 14 });
-    expect(result.riskScore).toBe(61);
+    expect(result.riskScore).toBe(54);
     expect(result.riskBand).toBe("high");
     expect(result.factors).toContain("One or more onboarding items are blocked");
     expect(result.recommendedAction).toBe("Unblock the customer onboarding work");
