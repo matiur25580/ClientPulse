@@ -334,3 +334,73 @@ customerSuccessRouter.patch("/success-plans/:id/milestones/:milestoneId", allow(
   await audit(p, "success_plan.milestone_updated", "success_plan", String(plan._id), { milestoneId: req.params.milestoneId, status: input.status });
   return res.json(plan);
 });
+
+
+export type RetentionRiskInput = {
+  healthScore: number;
+  negativeFeedbackCount: number;
+  totalFeedbackCount: number;
+  blockedOnboardingCount: number;
+  openOnboardingCount: number;
+  daysToRenewal?: number;
+};
+export function calculateRetentionRisk(input: RetentionRiskInput) {
+  const negativeRatio = input.totalFeedbackCount ? input.negativeFeedbackCount / input.totalFeedbackCount : 0;
+  const factors: string[] = [];
+  let score = (100 - input.healthScore) * 0.45;
+  if (input.healthScore < 50) factors.push("Low account health score");
+  if (negativeRatio >= 0.4) { score += 20 * Math.min(1, negativeRatio); factors.push("Recent feedback is predominantly negative"); }
+  else if (input.negativeFeedbackCount > 0) { score += 10 * negativeRatio; factors.push("Negative customer feedback recorded"); }
+  if (input.blockedOnboardingCount > 0) { score += 12; factors.push("One or more onboarding items are blocked"); }
+  if (input.openOnboardingCount > 0) { score += Math.min(5, input.openOnboardingCount) * 3; factors.push("Onboarding work remains incomplete"); }
+  if (input.daysToRenewal !== undefined && input.daysToRenewal < 0) { score += 12; factors.push("Renewal date has passed"); }
+  else if (input.daysToRenewal !== undefined && input.daysToRenewal <= 30) { score += 12; factors.push("Renewal is due within 30 days"); }
+  else if (input.daysToRenewal !== undefined && input.daysToRenewal <= 60) { score += 7; factors.push("Renewal is due within 31–60 days"); }
+  else if (input.daysToRenewal !== undefined && input.daysToRenewal <= 90) { score += 3; factors.push("Renewal is due within 61–90 days"); }
+  const riskScore = Math.max(0, Math.min(100, Math.round(score)));
+  const riskBand = riskScore >= 70 ? "critical" : riskScore >= 50 ? "high" : riskScore >= 30 ? "watch" : "low";
+  const recommendedAction = input.blockedOnboardingCount > 0 ? "Unblock the customer onboarding work" :
+    input.daysToRenewal !== undefined && input.daysToRenewal <= 30 ? "Schedule a renewal readiness review" :
+    negativeRatio >= 0.4 ? "Arrange an executive customer check-in" :
+    input.healthScore < 50 ? "Agree a documented recovery plan" :
+    "Maintain the current engagement cadence";
+  return { riskScore, riskBand, factors, recommendedAction };
+}
+
+customerSuccessRouter.get("/retention-insights", allow("owner", "admin", "success_manager", "analyst", "viewer"), async (req: AuthedRequest, res) => {
+  const organizationId = new mongoose.Types.ObjectId(req.principal!.organizationId);
+  const accounts = await Account.find({ organizationId, archivedAt: null }).sort({ updatedAt: -1 }).limit(500).select("name lifecycle healthScore healthBand renewalDate contractValue currency").lean();
+  const accountIds = accounts.map(account => account._id);
+  const [feedbackRows, onboardingRows] = await Promise.all([
+    Feedback.aggregate([
+      { $match: { organizationId, accountId: { $in: accountIds }, createdAt: { $gte: new Date(Date.now() - 90 * 86400_000) } } },
+      { $group: { _id: "$accountId", total: { $sum: 1 }, negative: { $sum: { $cond: [{ $eq: ["$sentiment", "negative"] }, 1, 0] } } } }
+    ]),
+    Onboarding.aggregate([
+      { $match: { organizationId, accountId: { $in: accountIds }, status: { $ne: "completed" } } },
+      { $group: { _id: "$accountId", open: { $sum: 1 }, blocked: { $sum: { $cond: [{ $eq: ["$status", "blocked"] }, 1, 0] } } } }
+    ])
+  ]);
+  const feedbackMap = new Map(feedbackRows.map(row => [String(row._id), row]));
+  const onboardingMap = new Map(onboardingRows.map(row => [String(row._id), row]));
+  const now = Date.now();
+  const items = accounts.map(account => {
+    const feedback = feedbackMap.get(String(account._id)) || { total: 0, negative: 0 };
+    const onboarding = onboardingMap.get(String(account._id)) || { open: 0, blocked: 0 };
+    const daysToRenewal = account.renewalDate ? Math.ceil((new Date(account.renewalDate).getTime() - now) / 86400000) : undefined;
+    return {
+      accountId: String(account._id), name: account.name, lifecycle: account.lifecycle, healthScore: account.healthScore,
+      healthBand: account.healthBand, renewalDate: account.renewalDate, currency: account.currency,
+      ...calculateRetentionRisk({
+        healthScore: account.healthScore, negativeFeedbackCount: feedback.negative, totalFeedbackCount: feedback.total,
+        blockedOnboardingCount: onboarding.blocked, openOnboardingCount: onboarding.open, daysToRenewal
+      })
+    };
+  }).sort((a, b) => b.riskScore - a.riskScore);
+  return res.json({
+    methodology: "Deterministic heuristic using account health (45%), negative feedback ratio (up to 20 points), blocked onboarding (12), open onboarding (up to 15), and renewal proximity (up to 12). Feedback window: 90 days.",
+    coverage: { accountsAnalyzed: items.length, capped: items.length === 500 },
+    summary: { critical: items.filter(x => x.riskBand === "critical").length, high: items.filter(x => x.riskBand === "high").length, watch: items.filter(x => x.riskBand === "watch").length, low: items.filter(x => x.riskBand === "low").length },
+    items: items.slice(0, 50)
+  });
+});
