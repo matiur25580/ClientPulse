@@ -265,3 +265,72 @@ customerSuccessRouter.get("/audit", allow("owner", "admin"), async (req: AuthedR
   const [items, total] = await Promise.all([Audit.find({ organizationId: p.organizationId }).sort({ createdAt: -1 }).skip((page - 1) * 25).limit(25).lean(), Audit.countDocuments({ organizationId: p.organizationId })]);
   return res.json({ items, page, total, pages: Math.ceil(total / 25) });
 });
+
+
+const successPlanSchema = z.object({
+  title: z.string().trim().min(3).max(160),
+  objective: z.string().trim().min(3).max(1000),
+  targetDate: z.string().datetime().optional(),
+  milestones: z.array(z.object({
+    title: z.string().trim().min(2).max(160),
+    description: z.string().trim().max(800).default(""),
+    dueDate: z.string().datetime().optional()
+  })).min(1).max(30)
+});
+const SuccessPlan = mongoose.models.CPSuccessPlan || mongoose.model("CPSuccessPlan", new Schema({
+  organizationId: { type: Schema.Types.ObjectId, required: true, index: true },
+  accountId: { type: Schema.Types.ObjectId, required: true, index: true },
+  title: { type: String, required: true, maxlength: 160 },
+  objective: { type: String, required: true, maxlength: 1000 },
+  targetDate: Date,
+  status: { type: String, enum: ["draft", "active", "paused", "completed"], default: "draft" },
+  createdBy: { type: Schema.Types.ObjectId, required: true },
+  milestones: [{
+    title: { type: String, required: true, maxlength: 160 },
+    description: { type: String, maxlength: 800, default: "" },
+    dueDate: Date,
+    status: { type: String, enum: ["not_started", "in_progress", "blocked", "completed"], default: "not_started" },
+    completedAt: Date
+  }]
+}, { timestamps: true }).index({ organizationId: 1, accountId: 1, createdAt: -1 }));
+
+customerSuccessRouter.get("/success-plans", async (req: AuthedRequest, res) => {
+  const p = req.principal!;
+  const plans = await SuccessPlan.find({ organizationId: p.organizationId }).sort({ updatedAt: -1 }).limit(100).lean();
+  return res.json({ items: plans });
+});
+customerSuccessRouter.post("/accounts/:id/success-plans", allow("owner", "admin", "success_manager"), async (req: AuthedRequest, res) => {
+  const input = successPlanSchema.strict().parse(req.body), p = req.principal!;
+  const account = await Account.findOne({ _id: req.params.id, organizationId: p.organizationId, archivedAt: null }).select("_id");
+  if (!account) return res.status(404).json({ error: { code: "ACCOUNT_NOT_FOUND", message: "Account not found" } });
+  const plan = await SuccessPlan.create({
+    organizationId: p.organizationId, accountId: account._id, title: input.title, objective: input.objective,
+    targetDate: input.targetDate ? new Date(input.targetDate) : undefined, createdBy: p.userId,
+    milestones: input.milestones.map(m => ({ title: m.title, description: m.description, dueDate: m.dueDate ? new Date(m.dueDate) : undefined }))
+  });
+  await audit(p, "success_plan.created", "success_plan", String(plan._id), { accountId: String(account._id), milestoneCount: input.milestones.length });
+  return res.status(201).json(plan);
+});
+customerSuccessRouter.patch("/success-plans/:id/status", allow("owner", "admin", "success_manager"), async (req: AuthedRequest, res) => {
+  const input = z.object({ status: z.enum(["draft", "active", "paused", "completed"]) }).strict().parse(req.body), p = req.principal!;
+  const plan = await SuccessPlan.findOne({ _id: req.params.id, organizationId: p.organizationId });
+  if (!plan) return res.status(404).json({ error: { code: "SUCCESS_PLAN_NOT_FOUND", message: "Success plan not found" } });
+  const allowed: Record<string, string[]> = { draft: ["active"], active: ["paused", "completed"], paused: ["active", "completed"], completed: [] };
+  if (!allowed[plan.status]?.includes(input.status)) return res.status(409).json({ error: { code: "INVALID_PLAN_TRANSITION", message: "This success plan status transition is not allowed" } });
+  plan.status = input.status;
+  await plan.save();
+  await audit(p, "success_plan.status_changed", "success_plan", String(plan._id), input);
+  return res.json(plan);
+});
+customerSuccessRouter.patch("/success-plans/:id/milestones/:milestoneId", allow("owner", "admin", "success_manager"), async (req: AuthedRequest, res) => {
+  const input = z.object({ status: z.enum(["not_started", "in_progress", "blocked", "completed"]) }).strict().parse(req.body), p = req.principal!;
+  const plan = await SuccessPlan.findOne({ _id: req.params.id, organizationId: p.organizationId });
+  if (!plan) return res.status(404).json({ error: { code: "SUCCESS_PLAN_NOT_FOUND", message: "Success plan not found" } });
+  const milestone = plan.milestones.id(req.params.milestoneId);
+  if (!milestone) return res.status(404).json({ error: { code: "MILESTONE_NOT_FOUND", message: "Milestone not found" } });
+  milestone.status = input.status;
+  milestone.completedAt = input.status === "completed" ? new Date() : undefined;
+  await plan.save();
+  await audit(p, "success_plan.milestone_updated", "success_plan", String(plan._id), { milestoneId: req.params.milestoneId, status: input.status });
+  return res.json(plan);
+});
