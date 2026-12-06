@@ -353,7 +353,8 @@ export function calculateRetentionRisk(input: RetentionRiskInput) {
   else if (input.negativeFeedbackCount > 0) { score += 10 * negativeRatio; factors.push("Negative customer feedback recorded"); }
   if (input.blockedOnboardingCount > 0) { score += 12; factors.push("One or more onboarding items are blocked"); }
   if (input.openOnboardingCount > 0) { score += Math.min(5, input.openOnboardingCount) * 3; factors.push("Onboarding work remains incomplete"); }
-  if (input.daysToRenewal !== undefined && input.daysToRenewal >= 0 && input.daysToRenewal <= 30) { score += 12; factors.push("Renewal is due within 30 days"); }
+  if (input.daysToRenewal !== undefined && input.daysToRenewal < 0) { score += 12; factors.push("Renewal date has passed"); }
+  else if (input.daysToRenewal !== undefined && input.daysToRenewal <= 30) { score += 12; factors.push("Renewal is due within 30 days"); }
   else if (input.daysToRenewal !== undefined && input.daysToRenewal <= 60) { score += 7; factors.push("Renewal is due within 31–60 days"); }
   else if (input.daysToRenewal !== undefined && input.daysToRenewal <= 90) { score += 3; factors.push("Renewal is due within 61–90 days"); }
   const riskScore = Math.max(0, Math.min(100, Math.round(score)));
