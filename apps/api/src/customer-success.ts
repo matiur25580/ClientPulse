@@ -249,7 +249,7 @@ customerSuccessRouter.patch("/onboarding/:id", allow("owner", "admin", "success_
   await audit(p, "onboarding.status_changed", "onboarding", String(item._id), input);
   return res.json(item);
 });
-customerSuccessRouter.post("/accounts/:id/feedback", async (req: AuthedRequest, res) => {
+customerSuccessRouter.post("/accounts/:id/feedback", allow("owner", "admin", "success_manager"), async (req: AuthedRequest, res) => {
   const input = feedbackSchema.parse(req.body), p = req.principal!;
   const account = await Account.findOne({ _id: req.params.id, organizationId: p.organizationId, archivedAt: null });
   if (!account) return res.status(404).json({ error: { code: "ACCOUNT_NOT_FOUND", message: "Account not found" } });
