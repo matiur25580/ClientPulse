@@ -10,6 +10,10 @@ Milestone 4 adds explainable, deterministic retention risk intelligence with por
 
 ---
 
+## API and security references
+- [API reference](docs/API.md)
+- [Security test matrix and prioritized coverage gaps](docs/security-test-matrix.md)
+
 ## Enterprise project guide
 
 ### Product positioning
